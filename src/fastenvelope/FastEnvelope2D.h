@@ -61,6 +61,9 @@ private:
     // Off, every box the query cuts is tested exactly against every point, as before the
     // bounds prefilter: the reference the tests check the prefilter against.
     bool bounds_prefilter_ = true;
+    // Off, every input segment gets its own rectangle, as before axis-aligned segments that
+    // overlap were merged: the reference the tests check the merge against. Read by init().
+    bool merge_axis_aligned_ = true;
     friend struct EnvelopeTestAccess;
 };
 

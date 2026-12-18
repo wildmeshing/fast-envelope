@@ -3,6 +3,7 @@
 # ###############################################################################
 
 set(test_sources
+  axis_aligned_merge.cpp
   box_cut_equivalence.cpp
   edge_envelope.cpp
   envelope_2d.cpp
