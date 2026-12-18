@@ -20,6 +20,8 @@ struct FacetRec;
 
 namespace fastEnvelope {
 
+struct EnvelopeTestAccess;
+
 class FastEnvelope
 {
 public:
@@ -74,6 +76,11 @@ private:
     std::vector<std::array<Vector3, 2>> cornerlist;
     std::vector<std::vector<std::array<Vector3, 3>>> halfspace;
     bool USE_ADJACENT_INFORMATION = true;
+    // Off, a triangle query scans the whole cover for every TPI point and every earlier prism
+    // of the cover for every prism, as before it visited only the prisms around them: the
+    // reference the tests check against.
+    bool local_cover_ = true;
+    friend struct EnvelopeTestAccess;
 
     // Per-thread facet records, filled lazily during one query (see FastEnvelope.cpp).
     void assign_instance();
@@ -234,7 +241,8 @@ private:
         const int& jump2,
         int& id,
         const TPI_filtered_suppvars* shared_st = nullptr,
-        int shared_pre = 0) const;
+        int shared_pre = 0,
+        const std::vector<unsigned int>* visit = nullptr) const;
 
 #ifdef ENVELOPE_WITH_GMP
     int Implicit_Tri_Facet_Facet_interpoint_Out_Prism_return_local_id_with_face_order_Rational(

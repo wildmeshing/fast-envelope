@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <vector>
 
@@ -163,51 +164,83 @@ bool FastEnvelope2D::is_outside(const Vector2& point0, const Vector2& point1) co
     const explicitPoint2D query0(point0[0], point0[1]);
     const explicitPoint2D query1(point1[0], point1[1]);
 
-    // The traversal state is indexed by position within `candidates`, not by envelope id:
-    // this predicate runs once per candidate operation in a remeshing loop, so an
-    // envelope-sized visited array would cost O(#input edges) of zeroing per query no matter
-    // how few boxes the tree actually returned. The buffers are reused across queries for the
-    // same reason -- they are pure scratch, and thread_local keeps the query const and safe
-    // to call from several threads. Reentrancy is not a concern: the only nested call is the
-    // degenerate-query forward above, which returns before any of this is touched.
+    // The buffers are reused across queries -- they are pure scratch, and thread_local keeps
+    // the query const and safe to call from several threads. Reentrancy is not a concern: the
+    // only nested call is the degenerate-query forward above, which returns before any of this
+    // is touched.
+    //
+    // A box is marked reached by stamping it with this query's number, so the envelope-sized
+    // array is never zeroed: this predicate runs once per candidate operation in a remeshing
+    // loop, and clearing O(#input edges) per query would cost more than the query, however few
+    // boxes the tree returned. The array only grows, to the largest envelope this thread has
+    // queried; the numbers are per thread, so a stamp left by an earlier query, on this
+    // envelope or another, is never this query's.
     static thread_local std::vector<unsigned int> candidates;
-    static thread_local std::vector<std::size_t> queue;
-    static thread_local std::vector<bool> reached;
+    static thread_local std::vector<unsigned int> queue;
+    static thread_local std::vector<unsigned int> nearby;
+    static thread_local std::vector<std::uint64_t> reached_by;
+    static thread_local std::uint64_t query_number = 0;
     candidates.clear();
     queue.clear();
     tree_.segment_find_bbox(point0, point1, candidates);
-    reached.assign(candidates.size(), false);
+    if (reached_by.size() < envelopes_.size()) reached_by.resize(envelopes_.size(), 0);
+    const std::uint64_t this_query = ++query_number;
 
     // Every box containing the first endpoint is initially reachable. Reaching
     // any box containing the second endpoint proves continuous union coverage.
-    for (std::size_t i = 0; i < candidates.size(); ++i) {
-        const bool contains0 = contains(envelopes_[candidates[i]], point0);
-        const bool contains1 = contains(envelopes_[candidates[i]], point1);
+    for (const unsigned int candidate : candidates) {
+        const bool contains0 = contains(envelopes_[candidate], point0);
+        const bool contains1 = contains(envelopes_[candidate], point1);
         if (contains0 && contains1) return false;
 
         if (contains0) {
-            reached[i] = true;
-            queue.push_back(i);
+            reached_by[candidate] = this_query;
+            queue.push_back(candidate);
         }
     }
     if (queue.empty()) return true;
 
-    const auto enqueue_boxes_containing = [&](const auto& point) {
-        for (std::size_t i = 0; i < candidates.size(); ++i) {
-            if (reached[i]) continue;
+    // Every point handed to enqueue_boxes_containing lies on the query segment and inside the
+    // box [lo, hi], so the boxes that can contain it are those whose bounds meet [lo, hi]: the
+    // exact test -- for a clipped point, an indirect predicate per halfplane -- runs only on
+    // those. Testing every candidate instead made a query O(k^2) predicates in the k boxes it
+    // cuts, minutes for one long segment over a densely sampled curve (k ~ 10^4). Skipping a
+    // box that cannot contain the point changes no answer.
+    //
+    // Few candidates are scanned with a bounds check each; many are looked up in the tree,
+    // whose leaves are the envelope bounds themselves. Any box holding a point of the query
+    // is one the query cuts, i.e. a candidate, so the lookup finds the same boxes as the scan.
+    const bool look_up = bounds_prefilter_ && candidates.size() > scan_candidates_;
+    const auto enqueue_boxes_containing =
+        [&](const auto& point, const Vector2& lo, const Vector2& hi) {
+            const auto visit = [&](const unsigned int id) {
+                if (reached_by[id] == this_query) return false;
 
-            const EdgeEnvelope& candidate = envelopes_[candidates[i]];
-            if (!contains(candidate, point)) continue;
+                const EdgeEnvelope& candidate = envelopes_[id];
+                if (bounds_prefilter_ &&
+                    (candidate.bounds[1][0] < lo[0] || candidate.bounds[0][0] > hi[0] ||
+                     candidate.bounds[1][1] < lo[1] || candidate.bounds[0][1] > hi[1]))
+                    return false;
+                if (!contains(candidate, point)) return false;
 
-            if (contains(candidate, point1)) return true;
-            reached[i] = true;
-            queue.push_back(i);
-        }
-        return false;
-    };
+                if (contains(candidate, point1)) return true;
+                reached_by[id] = this_query;
+                queue.push_back(id);
+                return false;
+            };
+            if (!look_up) {
+                for (const unsigned int id : candidates)
+                    if (visit(id)) return true;
+                return false;
+            }
+            tree_.bbox_find_bbox(lift_to_3d(lo), lift_to_3d(hi), nearby);
+            for (const unsigned int id : nearby)
+                if (visit(id)) return true;
+            return false;
+        };
 
     for (std::size_t next = 0; next < queue.size(); ++next) {
-        const EdgeEnvelope& current = envelopes_[candidates[queue[next]]];
+        const EdgeEnvelope& current = envelopes_[queue[next]];
 
         for (const HalfPlane& boundary : current.halfplanes) {
             const int side0 = algorithms::orient_2d(boundary[0], boundary[1], point0);
@@ -218,10 +251,10 @@ bool FastEnvelope2D::is_outside(const Vector2& point0, const Vector2& point1) co
             // A boundary vertex on the query handles corner tangencies and
             // collinear overlaps without constructing a degenerate SSI point.
             if (boundary_side0 == 0 && point_in_segment_bounds(boundary[0], point0, point1) &&
-                enqueue_boxes_containing(boundary[0]))
+                enqueue_boxes_containing(boundary[0], boundary[0], boundary[0]))
                 return false;
             if (boundary_side1 == 0 && point_in_segment_bounds(boundary[1], point0, point1) &&
-                enqueue_boxes_containing(boundary[1]))
+                enqueue_boxes_containing(boundary[1], boundary[1], boundary[1]))
                 return false;
 
             // The remaining finite segment intersection is a proper crossing.
@@ -231,7 +264,10 @@ bool FastEnvelope2D::is_outside(const Vector2& point0, const Vector2& point1) co
             const explicitPoint2D line1(boundary[1][0], boundary[1][1]);
 
             const implicitPoint2D_SSI clipped_point(query0, query1, line0, line1);
-            if (enqueue_boxes_containing(clipped_point)) return false;
+            // A proper crossing lies on both segments, so inside both bounding boxes.
+            const Vector2 lo = point0.cwiseMin(point1).cwiseMax(boundary[0].cwiseMin(boundary[1]));
+            const Vector2 hi = point0.cwiseMax(point1).cwiseMin(boundary[0].cwiseMax(boundary[1]));
+            if (enqueue_boxes_containing(clipped_point, lo, hi)) return false;
         }
     }
     return true;
