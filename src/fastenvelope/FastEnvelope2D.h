@@ -55,8 +55,8 @@ private:
     AABB tree_;
     std::vector<EdgeEnvelope> envelopes_;
 
-    // A segment query cutting more boxes than this finds the boxes around each point it
-    // tests in the tree; fewer are scanned.
+    // A segment query cutting more boxes than this indexes them for the query, and finds the
+    // boxes around each point it tests in that index; fewer are scanned.
     std::size_t scan_candidates_ = 32;
     // Off, every box the query cuts is tested exactly against every point, as before the
     // bounds prefilter: the reference the tests check the prefilter against.

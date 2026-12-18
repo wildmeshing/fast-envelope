@@ -177,8 +177,12 @@ bool FastEnvelope2D::is_outside(const Vector2& point0, const Vector2& point1) co
     // envelope or another, is never this query's.
     static thread_local std::vector<unsigned int> candidates;
     static thread_local std::vector<unsigned int> queue;
-    static thread_local std::vector<unsigned int> nearby;
     static thread_local std::vector<std::uint64_t> reached_by;
+    // The per-query index of the candidates; see below.
+    static thread_local std::vector<unsigned int> by_start;
+    static thread_local std::vector<Scalar> starts;
+    static thread_local std::vector<Scalar> latest_end;
+    static thread_local std::vector<std::array<std::size_t, 3>> pending;
     static thread_local std::uint64_t query_number = 0;
     candidates.clear();
     queue.clear();
@@ -207,35 +211,91 @@ bool FastEnvelope2D::is_outside(const Vector2& point0, const Vector2& point1) co
     // cuts, minutes for one long segment over a densely sampled curve (k ~ 10^4). Skipping a
     // box that cannot contain the point changes no answer.
     //
-    // Few candidates are scanned with a bounds check each; many are looked up in the tree,
-    // whose leaves are the envelope bounds themselves. Any box holding a point of the query
-    // is one the query cuts, i.e. a candidate, so the lookup finds the same boxes as the scan.
+    // Few candidates are scanned with a bounds check each. Many are indexed for this query:
+    // sorted by where their bounds start along the query's longer axis, with the latest end
+    // over every range of that order kept in a binary tree (a max segment tree). A lookup
+    // descends only into ranges that start by hi and still end at or after lo there. A box
+    // leaves the index once it is reached, so a point inside many boxes found earlier costs
+    // only the ones not found yet. That is what a curve drawn hundreds of times over needs:
+    // the envelope-wide tree this replaced returned every box around the point, reached or
+    // not, and on such input cost twice the scan it was there to beat.
     const bool look_up = bounds_prefilter_ && candidates.size() > scan_candidates_;
+    const int axis = std::abs(point1[0] - point0[0]) >= std::abs(point1[1] - point0[1]) ? 0 : 1;
+    const int across = 1 - axis;
+    constexpr Scalar gone = -std::numeric_limits<Scalar>::infinity();
+    std::size_t width = 1; // leaves of the segment tree: node 1 is the root, width + j leaf j
+    if (look_up) {
+        by_start.assign(candidates.begin(), candidates.end());
+        std::sort(by_start.begin(), by_start.end(), [&](unsigned int a, unsigned int b) {
+            const Scalar sa = envelopes_[a].bounds[0][axis];
+            const Scalar sb = envelopes_[b].bounds[0][axis];
+            return sa < sb || (sa == sb && a < b);
+        });
+        while (width < by_start.size()) width *= 2;
+        starts.resize(by_start.size());
+        latest_end.assign(2 * width, gone);
+        for (std::size_t j = 0; j < by_start.size(); ++j) {
+            const EdgeEnvelope& box = envelopes_[by_start[j]];
+            starts[j] = box.bounds[0][axis];
+            if (reached_by[by_start[j]] != this_query) latest_end[width + j] = box.bounds[1][axis];
+        }
+        for (std::size_t n = width - 1; n >= 1; --n)
+            latest_end[n] = std::max(latest_end[2 * n], latest_end[2 * n + 1]);
+    }
+
     const auto enqueue_boxes_containing =
         [&](const auto& point, const Vector2& lo, const Vector2& hi) {
-            const auto visit = [&](const unsigned int id) {
-                if (reached_by[id] == this_query) return false;
+            if (!look_up) {
+                for (const unsigned int id : candidates) {
+                    if (reached_by[id] == this_query) continue;
 
+                    const EdgeEnvelope& candidate = envelopes_[id];
+                    if (bounds_prefilter_ &&
+                        (candidate.bounds[1][0] < lo[0] || candidate.bounds[0][0] > hi[0] ||
+                         candidate.bounds[1][1] < lo[1] || candidate.bounds[0][1] > hi[1]))
+                        continue;
+                    if (!contains(candidate, point)) continue;
+
+                    if (contains(candidate, point1)) return true;
+                    reached_by[id] = this_query;
+                    queue.push_back(id);
+                }
+                return false;
+            }
+
+            // Leaves [0, count) start no later than hi along the axis.
+            const std::size_t count =
+                std::upper_bound(starts.begin(), starts.end(), hi[axis]) - starts.begin();
+            pending.clear();
+            pending.push_back({{1, 0, width}}); // node, first leaf, number of leaves
+            while (!pending.empty()) {
+                const auto [node, first, size] = pending.back();
+                pending.pop_back();
+                if (first >= count || latest_end[node] < lo[axis]) continue;
+                if (size > 1) {
+                    pending.push_back({{2 * node + 1, first + size / 2, size / 2}});
+                    pending.push_back({{2 * node, first, size / 2}});
+                    continue;
+                }
+
+                // A box not yet reached, whose bounds meet [lo, hi] along the axis.
+                const unsigned int id = by_start[first];
                 const EdgeEnvelope& candidate = envelopes_[id];
-                if (bounds_prefilter_ &&
-                    (candidate.bounds[1][0] < lo[0] || candidate.bounds[0][0] > hi[0] ||
-                     candidate.bounds[1][1] < lo[1] || candidate.bounds[0][1] > hi[1]))
-                    return false;
-                if (!contains(candidate, point)) return false;
+                if (candidate.bounds[1][across] < lo[across] ||
+                    candidate.bounds[0][across] > hi[across])
+                    continue;
+                if (!contains(candidate, point)) continue;
 
                 if (contains(candidate, point1)) return true;
                 reached_by[id] = this_query;
                 queue.push_back(id);
-                return false;
-            };
-            if (!look_up) {
-                for (const unsigned int id : candidates)
-                    if (visit(id)) return true;
-                return false;
+                latest_end[node] = gone;
+                for (std::size_t n = node / 2; n >= 1; n /= 2) {
+                    const Scalar latest = std::max(latest_end[2 * n], latest_end[2 * n + 1]);
+                    if (latest_end[n] == latest) break;
+                    latest_end[n] = latest;
+                }
             }
-            tree_.bbox_find_bbox(lift_to_3d(lo), lift_to_3d(hi), nearby);
-            for (const unsigned int id : nearby)
-                if (visit(id)) return true;
             return false;
         };
 

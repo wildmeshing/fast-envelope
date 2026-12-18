@@ -16,8 +16,8 @@ struct EnvelopeTestAccess
     {
         envelope.bounds_prefilter_ = on;
     }
-    // Above this many boxes cut, a 2D segment query looks up the boxes around each point in the
-    // tree instead of scanning them.
+    // Above this many boxes cut, a 2D segment query looks up the boxes around each point in an
+    // index of them built for the query, instead of scanning them.
     static void set_scan_candidates(FastEnvelope2D& envelope, std::size_t n)
     {
         envelope.scan_candidates_ = n;

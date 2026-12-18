@@ -1,7 +1,7 @@
 // The prefilters that restrict a query to the boxes around each point it tests -- the 2D
-// segment query's bounds check and tree lookup, the 3D triangle query's local cover -- skip only
-// boxes that cannot contain the point, so they must give the answer the full scan gives on every
-// query. Checked here against the full scan, which the verification switches bring back, on
+// segment query's bounds check and per-query index, the 3D triangle query's local cover -- skip
+// only boxes that cannot contain the point, so they must give the answer the full scan gives on
+// every query. Checked here against the full scan, which the verification switches bring back, on
 // envelopes where a query cuts many boxes: densely sampled curves and surfaces, curves drawn
 // many times over, and integer coordinates for the degenerate cases (a query through a box
 // corner or along a box side).
@@ -24,8 +24,8 @@ struct Counts
     int outside = 0;
 };
 
-// The three ways a 2D segment query can run: the full scan, the bounds-checked scan, the tree
-// lookup. Every query must get one answer from all three.
+// The three ways a 2D segment query can run: the full scan, the bounds-checked scan, the
+// per-query index. Every query must get one answer from all three.
 Counts check_2d(
     const std::vector<Vector2>& vertices,
     const std::vector<Vector2i>& edges,
