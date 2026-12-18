@@ -12,6 +12,8 @@ class genericPoint;
 
 namespace fastEnvelope {
 
+struct EnvelopeTestAccess;
+
 /// Conservative two-dimensional envelope around a collection of line segments.
 ///
 /// Each input edge is expanded into an edge-aligned rectangle. A point or segment
@@ -52,6 +54,14 @@ private:
 
     AABB tree_;
     std::vector<EdgeEnvelope> envelopes_;
+
+    // A segment query cutting more boxes than this finds the boxes around each point it
+    // tests in the tree; fewer are scanned.
+    std::size_t scan_candidates_ = 32;
+    // Off, every box the query cuts is tested exactly against every point, as before the
+    // bounds prefilter: the reference the tests check the prefilter against.
+    bool bounds_prefilter_ = true;
+    friend struct EnvelopeTestAccess;
 };
 
 } // namespace fastEnvelope

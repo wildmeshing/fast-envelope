@@ -585,6 +585,10 @@ bool FastEnvelope::triangle_out_of_envelope(
                  [0]]); // idlist contains the id in prismid//it is fine maybe it is not really intersected
     coverlist[queue[0]] =
         true; // when filted_intersection[i] is already in the cover list, coverlist[i]=true
+    // Where each prism of filted_intersection sits in queue (and so in idlist), -1 until it
+    // joins the cover.
+    std::vector<int> queue_position(filted_intersection.size(), -1);
+    queue_position[queue[0]] = 0;
 
     std::vector<unsigned int> neighbours; // local id
     std::vector<unsigned int> list;
@@ -678,6 +682,7 @@ bool FastEnvelope::triangle_out_of_envelope(
                     }
                     if (inter == 0) {
                         idlistorder.emplace_back(intersect_face[check_id]);
+                        queue_position[check_id] = int(queue.size());
                         queue.emplace_back(check_id);
                         idlist.emplace_back(filted_intersection[check_id]);
                         coverlist[check_id] = true;
@@ -705,6 +710,16 @@ bool FastEnvelope::triangle_out_of_envelope(
 
     // tree end
 
+    // The cover prisms whose box meets jump1's, as positions in queue (and idlist), increasing.
+    // A pair (jump1, jump2) is only examined when their boxes meet, and a TPI point on both
+    // polyhedra -- is_tpp_on_polyhedra has checked it is -- can only be inside prisms whose box
+    // meets both boxes: the box of every prism holds its polyhedron, which the tree's own
+    // candidate search relies on too. So both the loop over earlier prisms and the cover check
+    // of each TPI point visit these positions, in the order a scan of the whole queue would,
+    // instead of scanning it: that scan made a large triangle's query quadratic in the prisms
+    // it cuts. local_cover_ off scans, as before, for verification.
+    std::vector<unsigned int> near_cover, earlier;
+
     for (int i = 1; i < queue.size(); i++) {
         jump1 = filted_intersection[queue[i]];
 
@@ -725,8 +740,19 @@ bool FastEnvelope::triangle_out_of_envelope(
                 neighbour_cover[j] = false;
         }
 
+        near_cover.clear();
+        earlier.clear();
+        if (local_cover_) {
+            for (const unsigned int l : list)
+                if (queue_position[l] >= 0) near_cover.push_back(queue_position[l]);
+            std::sort(near_cover.begin(), near_cover.end());
+            for (const unsigned int p : near_cover)
+                if (p < unsigned(i)) earlier.push_back(p);
+        } else {
+            for (int j = 0; j < i; j++) earlier.push_back(j);
+        }
 
-        for (int j = 0; j < i; j++) {
+        for (const unsigned int j : earlier) {
             jump2 = filted_intersection[queue[j]];
             if (!algorithms::box_box_intersection(
                     cornerlist[jump1][0],
@@ -885,7 +911,8 @@ bool FastEnvelope::triangle_out_of_envelope(
                             jump2,
                             check_id,
                             pst_shared,
-                            pre_shared);
+                            pre_shared,
+                            local_cover_ ? &near_cover : nullptr);
 #endif
 
 
@@ -933,6 +960,9 @@ bool FastEnvelope::triangle_out_of_envelope(
                         }
                         if (inter == 0) {
                             idlistorder.emplace_back(intersect_face[list[check_id]]);
+                            queue_position[list[check_id]] = int(queue.size());
+                            // In list, so its box meets jump1's; the largest position yet.
+                            if (local_cover_) near_cover.push_back(unsigned(queue.size()));
                             queue.emplace_back(list[check_id]);
                             idlist.emplace_back(filted_intersection[list[check_id]]);
                             coverlist[list[check_id]] = true;
@@ -2327,8 +2357,13 @@ int FastEnvelope::Implicit_Tri_Facet_Facet_interpoint_Out_Prism_return_local_id_
     const int& jump2,
     int& id,
     const TPI_filtered_suppvars* shared_st,
-    int shared_pre) const
+    int shared_pre,
+    const std::vector<unsigned int>* visit) const
 {
+    // `visit`, when given, lists the positions in `prismindex` to test, in increasing order: a
+    // subsequence that leaves out only prisms the box tests below would skip anyway, so the
+    // prisms tested, and their order, are the same as scanning the whole list.
+    const int n_visit = visit ? int(visit->size()) : int(prismindex.size());
     FACET_RECORD_MEMO;
     TPI_exact_suppvars s;
     TPI_filtered_suppvars st_own;
@@ -2397,7 +2432,8 @@ int FastEnvelope::Implicit_Tri_Facet_Facet_interpoint_Out_Prism_return_local_id_
             facet22[2],
             s);
         if (premulti == false) return 2;
-        for (int i = 0; i < prismindex.size(); i++) {
+        for (int v = 0; v < n_visit; v++) {
+            const int i = visit ? int((*visit)[v]) : v;
             if (prismindex[i] == jump1 || prismindex[i] == jump2) continue;
             if (!algorithms::box_box_intersection(
                     cornerlist[prismindex[i]][0],
@@ -2486,7 +2522,8 @@ int FastEnvelope::Implicit_Tri_Facet_Facet_interpoint_Out_Prism_return_local_id_
     recompute.clear();
 
 
-    for (int i = 0; i < prismindex.size(); i++) {
+    for (int v = 0; v < n_visit; v++) {
+        const int i = visit ? int((*visit)[v]) : v;
         if (prismindex[i] == jump1 || prismindex[i] == jump2) continue;
         if (!algorithms::box_box_intersection(
                 cornerlist[prismindex[i]][0],
