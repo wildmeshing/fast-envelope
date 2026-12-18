@@ -22,6 +22,17 @@ struct EnvelopeTestAccess
     {
         envelope.scan_candidates_ = n;
     }
+    // Off: every input segment of a 2D envelope gets its own rectangle, as before overlapping
+    // axis-aligned segments were merged. Takes effect at the next init().
+    static void set_merge_axis_aligned(FastEnvelope2D& envelope, bool on)
+    {
+        envelope.merge_axis_aligned_ = on;
+    }
+    // The number of rectangles a 2D envelope is made of.
+    static std::size_t rectangles(const FastEnvelope2D& envelope)
+    {
+        return envelope.envelopes_.size();
+    }
     // Off: a 3D triangle query scans the whole cover, as before it visited only the prisms
     // around each point.
     static void set_local_cover(FastEnvelope& envelope, bool on) { envelope.local_cover_ = on; }

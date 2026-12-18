@@ -9,6 +9,8 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
+#include <tuple>
 #include <vector>
 
 namespace fastEnvelope {
@@ -25,6 +27,31 @@ bool point_in_segment_bounds(const Vector2& point, const Vector2& segment0, cons
            point[0] <= std::max(segment0[0], segment1[0]) &&
            point[1] >= std::min(segment0[1], segment1[1]) &&
            point[1] <= std::max(segment0[1], segment1[1]);
+}
+
+// The half-width of the rectangle around a segment, for both make_edge_envelope and the merge
+// of axis-aligned rectangles, which relies on the two using the very same value.
+Scalar tolerance_of(Scalar epsilon)
+{
+    return epsilon / std::sqrt(Scalar(2));
+}
+
+// The axis a segment runs along when make_edge_envelope gives it an exactly axis-aligned
+// rectangle, -1 otherwise. That takes the segment to be axis-aligned and its normalized direction
+// to come out as exactly +-1 along that axis, as it does unless the length under- or overflows
+// when squared. Then each corner is one rounding of an endpoint's coordinate plus or minus the
+// tolerance -- the other terms of make_edge_envelope's corner sums are products with 0 -- so the
+// rectangle is [fl(c - t), fl(c + t)] across the line, c the segment's coordinate there, and
+// [fl(lo - t), fl(hi + t)] along it, whichever way the segment points.
+int exact_axis(const Vector2& point0, const Vector2& point1)
+{
+    for (int along = 0; along < 2; ++along) {
+        const int across = 1 - along;
+        if (point0[across] != point1[across] || point0[along] == point1[along]) continue;
+        const Vector2 direction = (point1 - point0).normalized();
+        if (direction[across] == 0 && std::abs(direction[along]) == 1) return along;
+    }
+    return -1;
 }
 
 } // namespace
@@ -52,10 +79,21 @@ void FastEnvelope2D::init(
 {
     assert(epsilons.size() == edges.size());
 
-    envelopes_.clear();
-    envelopes_.reserve(edges.size());
-    std::vector<std::array<Vector3, 2>> boxes;
-    boxes.reserve(edges.size());
+    // The segments the rectangles are built around: the input's, except that axis-aligned
+    // segments on one line with one tolerance whose rectangles overlap or touch are replaced by
+    // the segment spanning them. Their rectangles share the two sides across the line (see
+    // exact_axis), so their union is a single rectangle; and since rounding is monotone, its ends
+    // along the line, the lowest fl(lo - t) and the highest fl(hi + t), are exactly the ends of
+    // the spanning segment's rectangle. The envelope -- the union of the rectangles -- is the
+    // same set of points, so every query gets the same answer. A curve drawn many times over,
+    // each time sampled differently, otherwise left hundreds of rectangles stacked on every
+    // point of it, and every query along it cut all of them.
+    std::vector<std::array<Vector2, 2>> segments;
+    std::vector<Scalar> segment_epsilons;
+    segments.reserve(edges.size());
+    segment_epsilons.reserve(edges.size());
+    // (axis along the line, coordinate across it, epsilon) -> the [lo, hi] of its segments
+    std::map<std::tuple<int, Scalar, Scalar>, std::vector<std::array<Scalar, 2>>> lines;
     for (std::size_t i = 0; i < edges.size(); ++i) {
         const int first = edges[i][0];
         const int second = edges[i][1];
@@ -63,7 +101,70 @@ void FastEnvelope2D::init(
         assert(first < vertices.size());
         assert(second < vertices.size());
 
-        envelopes_.push_back(make_edge_envelope(vertices[first], vertices[second], epsilons[i]));
+        const Vector2& point0 = vertices[first];
+        const Vector2& point1 = vertices[second];
+        const int along = merge_axis_aligned_ ? exact_axis(point0, point1) : -1;
+        if (along < 0) {
+            segments.push_back({{point0, point1}});
+            segment_epsilons.push_back(epsilons[i]);
+            continue;
+        }
+        lines[{along, point0[1 - along], epsilons[i]}].push_back(
+            {{std::min(point0[along], point1[along]), std::max(point0[along], point1[along])}});
+    }
+    for (auto& [line, spans] : lines) {
+        const int along = std::get<0>(line);
+        const Scalar coordinate = std::get<1>(line);
+        const Scalar epsilon = std::get<2>(line);
+        const Scalar tolerance = tolerance_of(epsilon);
+        const auto at = [&](Scalar t) {
+            Vector2 point;
+            point[along] = t;
+            point[1 - along] = coordinate;
+            return point;
+        };
+        // spans[begin, end) as one segment reaching `hi`, or each on its own if the spanning
+        // segment's rectangle were not exactly axis-aligned (its length overflowing when
+        // squared). On its own, a span is its input segment, possibly reversed, which gives the
+        // same rectangle.
+        const auto emit = [&](std::size_t begin, std::size_t end, Scalar hi) {
+            const Vector2 low = at(spans[begin][0]);
+            const Vector2 high = at(hi);
+            if (end - begin == 1 || exact_axis(low, high) == along) {
+                segments.push_back({{low, high}});
+                segment_epsilons.push_back(epsilon);
+                return;
+            }
+            for (std::size_t j = begin; j < end; ++j) {
+                segments.push_back({{at(spans[j][0]), at(spans[j][1])}});
+                segment_epsilons.push_back(epsilon);
+            }
+        };
+
+        std::sort(spans.begin(), spans.end());
+        std::size_t begin = 0;
+        Scalar hi = spans[0][1];
+        for (std::size_t j = 1; j < spans.size(); ++j) {
+            // Sorted by lo, the next rectangle starts no lower than the run's; the two make one
+            // rectangle when it starts no higher than the run's rectangle ends.
+            if (spans[j][0] - tolerance <= hi + tolerance) {
+                hi = std::max(hi, spans[j][1]);
+                continue;
+            }
+            emit(begin, j, hi);
+            begin = j;
+            hi = spans[j][1];
+        }
+        emit(begin, spans.size(), hi);
+    }
+
+    envelopes_.clear();
+    envelopes_.reserve(segments.size());
+    std::vector<std::array<Vector3, 2>> boxes;
+    boxes.reserve(segments.size());
+    for (std::size_t i = 0; i < segments.size(); ++i) {
+        envelopes_.push_back(
+            make_edge_envelope(segments[i][0], segments[i][1], segment_epsilons[i]));
         const EdgeEnvelope& envelope = envelopes_.back();
         std::array<Vector3, 2> box;
         box[0] = lift_to_3d(envelope.bounds[0]);
@@ -81,7 +182,7 @@ FastEnvelope2D::make_edge_envelope(const Vector2& point0, const Vector2& point1,
 {
     assert(std::isfinite(epsilon) && epsilon > 0);
 
-    const Scalar tolerance = epsilon / std::sqrt(Scalar(2));
+    const Scalar tolerance = tolerance_of(epsilon);
     const Vector2 edge = point1 - point0;
     std::array<Vector2, 4> corners;
 
