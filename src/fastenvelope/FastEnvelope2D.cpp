@@ -267,14 +267,14 @@ bool FastEnvelope2D::is_outside(const Vector2& point0, const Vector2& point1) co
             const std::size_t count =
                 std::upper_bound(starts.begin(), starts.end(), hi[axis]) - starts.begin();
             pending.clear();
-            pending.push_back({1, 0, width}); // node, first leaf, number of leaves
+            pending.push_back({{1, 0, width}}); // node, first leaf, number of leaves
             while (!pending.empty()) {
                 const auto [node, first, size] = pending.back();
                 pending.pop_back();
                 if (first >= count || latest_end[node] < lo[axis]) continue;
                 if (size > 1) {
-                    pending.push_back({2 * node + 1, first + size / 2, size / 2});
-                    pending.push_back({2 * node, first, size / 2});
+                    pending.push_back({{2 * node + 1, first + size / 2, size / 2}});
+                    pending.push_back({{2 * node, first, size / 2}});
                     continue;
                 }
 
