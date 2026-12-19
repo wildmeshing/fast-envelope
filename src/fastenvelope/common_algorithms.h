@@ -43,7 +43,13 @@ inline bool box_box_intersection(
     return 1;
 }
 
-Vector2 to_2d(const Vector3& p, int t);
+// Inline: the AABB triangle search calls it for both corners of every box it tests, on every axis,
+// and out of line it was a call and two integer divisions each time -- 15% of an exact
+// simplification of a dense input.
+inline Vector2 to_2d(const Vector3& p, int t)
+{
+    return Vector2(p[(t + 1) % 3], p[(t + 2) % 3]);
+}
 // resort the facets using Morton's code
 
 void resorting(

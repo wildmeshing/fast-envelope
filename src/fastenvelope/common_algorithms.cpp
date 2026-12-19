@@ -50,12 +50,6 @@ void get_seg_corners(const Vector3& edge0, const Vector3& edge1, Vector3& mint, 
     maxt[2] = std::max(edge0[2], edge1[2]);
 }
 
-Vector2 to_2d(const Vector3& p, int t)
-
-{
-    return Vector2(p[(t + 1) % 3], p[(t + 2) % 3]);
-}
-
 
 int is_triangle_degenerated(
     const Vector3& triangle0,
