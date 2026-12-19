@@ -36,6 +36,14 @@ struct EnvelopeTestAccess
     // Off: a 3D triangle query scans the whole cover, as before it visited only the prisms
     // around each point.
     static void set_local_cover(FastEnvelope& envelope, bool on) { envelope.local_cover_ = on; }
+    // Off: an LPI point is tested exactly against every prism it might be inside, as before
+    // those whose box misses the point's were skipped.
+    static void set_lpi_box(FastEnvelope& envelope, bool on) { envelope.lpi_box_ = on; }
+    // From this many prisms to check an LPI point against, it is boxed first.
+    static void set_lpi_box_prisms(FastEnvelope& envelope, std::size_t n)
+    {
+        envelope.lpi_box_prisms_ = n;
+    }
 };
 
 } // namespace fastEnvelope

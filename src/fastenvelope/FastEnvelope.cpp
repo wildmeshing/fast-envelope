@@ -105,6 +105,31 @@ struct FacetList
     int& operator[](size_t i) { return d[i]; }
     int operator[](size_t i) const { return d[i]; }
 };
+
+// A box holding an LPI point -- where the line of `svs` meets its plane -- or false. An LPI point
+// on a triangle edge can be anywhere along it, so, unlike a TPI point, it is not known to be near
+// the prism whose facet made it; the scans of the prisms it might be inside used to test every
+// one of them exactly. A prism holds its polyhedron in its box (the AABB tree's candidate search
+// relies on it), so the point can only be inside prisms whose box meets this one: the others are
+// skipped, and every answer, and the prism a scan finds first, stay what they were.
+//
+// The box comes from the interval lambdas of the indirect predicates -- the point is
+// (lx, ly, lz) / d -- divided out with rounding upward, as all interval arithmetic must be. The
+// tier-2 postfilter reuses the interval point, so building it here is not lost. False when the
+// denominator's interval holds 0, or the box is not finite.
+bool lpi_box(const LPI_filtered_suppvars& svs, fastEnvelope::Vector3& lo, fastEnvelope::Vector3& hi)
+{
+    NFG::interval_number lx, ly, lz, d;
+    if (!svs.implicit().getIntervalLambda(lx, ly, lz, d)) return false;
+    NFG::setFPUModeToRoundUP();
+    const NFG::interval_number x = lx / d;
+    const NFG::interval_number y = ly / d;
+    const NFG::interval_number z = lz / d;
+    NFG::setFPUModeToRoundNEAR();
+    lo = fastEnvelope::Vector3(x.inf(), y.inf(), z.inf());
+    hi = fastEnvelope::Vector3(x.sup(), y.sup(), z.sup());
+    return lo.allFinite() && hi.allFinite();
+}
 } // namespace
 
 namespace fastEnvelope {
@@ -1322,10 +1347,19 @@ int FastEnvelope::Implicit_Seg_Facet_interpoint_Out_Prism_return_local_id(
 
 
         if (premulti == false) return 2;
+        Vector3 box_lo, box_hi;
+        const bool boxed =
+            lpi_box_ && prismindex.size() >= lpi_box_prisms_ && lpi_box(s, box_lo, box_hi);
         for (int i = 0; i < prismindex.size(); i++) {
             if (prismindex[i] == jump) {
                 continue;
             }
+            if (boxed && !algorithms::box_box_intersection(
+                             box_lo,
+                             box_hi,
+                             cornerlist[prismindex[i]][0],
+                             cornerlist[prismindex[i]][1]))
+                continue;
 
 
             for (int j = 0; j < halfspace[prismindex[i]].size(); j++) {
@@ -1365,8 +1399,17 @@ int FastEnvelope::Implicit_Seg_Facet_interpoint_Out_Prism_return_local_id(
     std::vector<INDEX> recompute;
 
     recompute.clear();
+    Vector3 box_lo, box_hi;
+    const bool boxed =
+        lpi_box_ && prismindex.size() >= lpi_box_prisms_ && lpi_box(sf, box_lo, box_hi);
     for (int i = 0; i < prismindex.size(); i++) {
         if (prismindex[i] == jump) continue;
+        if (boxed && !algorithms::box_box_intersection(
+                         box_lo,
+                         box_hi,
+                         cornerlist[prismindex[i]][0],
+                         cornerlist[prismindex[i]][1]))
+            continue;
 
         index.FACES.clear();
         tot = 0;
@@ -1593,10 +1636,19 @@ int FastEnvelope::Implicit_Seg_Facet_interpoint_Out_Prism_return_local_id_with_f
 
 
         if (premulti == false) return 2;
+        Vector3 box_lo, box_hi;
+        const bool boxed =
+            lpi_box_ && prismindex.size() >= lpi_box_prisms_ && lpi_box(s, box_lo, box_hi);
         for (int i = 0; i < prismindex.size(); i++) {
             if (prismindex[i] == jump) {
                 continue;
             }
+            if (boxed && !algorithms::box_box_intersection(
+                             box_lo,
+                             box_hi,
+                             cornerlist[prismindex[i]][0],
+                             cornerlist[prismindex[i]][1]))
+                continue;
             tot = 0;
             fid = 0;
             ori = -1;
@@ -1680,8 +1732,17 @@ int FastEnvelope::Implicit_Seg_Facet_interpoint_Out_Prism_return_local_id_with_f
     std::vector<INDEX> recompute;
 
     recompute.clear();
+    Vector3 box_lo, box_hi;
+    const bool boxed =
+        lpi_box_ && prismindex.size() >= lpi_box_prisms_ && lpi_box(sl, box_lo, box_hi);
     for (int i = 0; i < prismindex.size(); i++) {
         if (prismindex[i] == jump) continue;
+        if (boxed && !algorithms::box_box_intersection(
+                         box_lo,
+                         box_hi,
+                         cornerlist[prismindex[i]][0],
+                         cornerlist[prismindex[i]][1]))
+            continue;
 
         index.FACES.clear();
         tot = 0;
@@ -1989,11 +2050,20 @@ int FastEnvelope::Implicit_Seg_Facet_interpoint_Out_Prism_return_local_id_with_f
 
 
         if (premulti == false) return 2;
+        Vector3 box_lo, box_hi;
+        const bool boxed =
+            lpi_box_ && prismindex.size() >= lpi_box_prisms_ && lpi_box(s, box_lo, box_hi);
         for (int i = 0; i < prismindex.size(); i++) {
             if (prismindex[i] == jump) {
                 continue;
             }
             if (coverlist[i] == true) continue;
+            if (boxed && !algorithms::box_box_intersection(
+                             box_lo,
+                             box_hi,
+                             cornerlist[prismindex[i]][0],
+                             cornerlist[prismindex[i]][1]))
+                continue;
             tot = 0;
             fid = 0;
             ori = -1;
@@ -2077,9 +2147,18 @@ int FastEnvelope::Implicit_Seg_Facet_interpoint_Out_Prism_return_local_id_with_f
     std::vector<INDEX> recompute;
 
     recompute.clear();
+    Vector3 box_lo, box_hi;
+    const bool boxed =
+        lpi_box_ && prismindex.size() >= lpi_box_prisms_ && lpi_box(sl, box_lo, box_hi);
     for (int i = 0; i < prismindex.size(); i++) {
         if (prismindex[i] == jump) continue;
         if (coverlist[i] == true) continue;
+        if (boxed && !algorithms::box_box_intersection(
+                         box_lo,
+                         box_hi,
+                         cornerlist[prismindex[i]][0],
+                         cornerlist[prismindex[i]][1]))
+            continue;
         index.FACES.clear();
         tot = 0;
         fid = 0;
