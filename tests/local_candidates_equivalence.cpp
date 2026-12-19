@@ -184,3 +184,74 @@ TEST_CASE("3D local cover: densely sampled surfaces", "[envelope-3d][prefilter]"
     CHECK(total.inside > 0);
     CHECK(total.outside > 0);
 }
+
+TEST_CASE("3D LPI box: large triangles over dense surfaces", "[envelope-3d][prefilter]")
+{
+    // Triangles spanning much of a dense jittered grid cut hundreds of prisms, and each of their
+    // edges crosses facet planes all along it: the LPI points every scan is about. Compared
+    // with the box off, both when every point is boxed and at the default threshold; and with
+    // the segment queries, whose LPI points go through the same scans.
+    std::mt19937_64 random(0x1B1B0C);
+    std::uniform_real_distribution<Scalar> unit(-1, 1);
+    Counts total;
+    for (int trial = 0; trial < 4; ++trial) {
+        const int m = 16;
+        const bool exact = trial >= 2;
+        const Scalar jitter = exact ? 0 : Scalar(0.2);
+        std::vector<Vector3> vertices;
+        std::vector<Vector3i> faces;
+        for (int j = 0; j <= m; ++j)
+            for (int i = 0; i <= m; ++i)
+                vertices.emplace_back(
+                    i + jitter * unit(random),
+                    j + jitter * unit(random),
+                    exact ? 0 : Scalar(0.02) * unit(random));
+        const auto id = [&](int i, int j) { return j * (m + 1) + i; };
+        for (int j = 0; j < m; ++j)
+            for (int i = 0; i < m; ++i) {
+                faces.emplace_back(id(i, j), id(i + 1, j), id(i + 1, j + 1));
+                faces.emplace_back(id(i, j), id(i + 1, j + 1), id(i, j + 1));
+            }
+        FastEnvelope reference(vertices, faces, Scalar(0.2));
+        EnvelopeTestAccess::set_lpi_box(reference, false);
+        FastEnvelope always(vertices, faces, Scalar(0.2));
+        EnvelopeTestAccess::set_lpi_box_prisms(always, 0);
+        FastEnvelope threshold(vertices, faces, Scalar(0.2));
+
+        for (int q = 0; q < 16; ++q) {
+            const Scalar span = (m - 2) * (Scalar(0.4) + Scalar(0.6) * (unit(random) + 1) / 2);
+            const Scalar x = 1 + Scalar(0.3) * unit(random);
+            const Scalar y = 1 + Scalar(0.3) * unit(random);
+            // Lifted by up to 0.15 at a corner: some leave the envelope (0.2 / sqrt(3) thick).
+            const Scalar lift = q % 3 == 0 ? Scalar(0.15) : Scalar(0.02);
+            std::array<Vector3, 3> triangle = {
+                Vector3(x, y, lift * unit(random)),
+                Vector3(
+                    x + span,
+                    y + Scalar(0.1) * span * std::abs(unit(random)),
+                    lift * unit(random)),
+                Vector3(
+                    x + Scalar(0.1) * span * std::abs(unit(random)),
+                    y + span,
+                    lift * unit(random))};
+            if (exact) {
+                for (auto& p : triangle) p = Vector3(std::round(p[0]), std::round(p[1]), 0);
+                if (q % 2 == 0) triangle[1][2] = Scalar(0.25); // tilted, through grid planes
+            }
+            const bool expected = reference.is_outside(triangle);
+            CHECK(always.is_outside(triangle) == expected);
+            CHECK(threshold.is_outside(triangle) == expected);
+            (expected ? total.outside : total.inside)++;
+            for (int e = 0; e < 3; ++e) {
+                const Vector3& a = triangle[e];
+                const Vector3& b = triangle[(e + 1) % 3];
+                const bool segment_expected = reference.is_outside(a, b);
+                CHECK(always.is_outside(a, b) == segment_expected);
+                CHECK(threshold.is_outside(a, b) == segment_expected);
+                (segment_expected ? total.outside : total.inside)++;
+            }
+        }
+    }
+    CHECK(total.inside > 0);
+    CHECK(total.outside > 0);
+}

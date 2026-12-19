@@ -80,6 +80,11 @@ private:
     // of the cover for every prism, as before it visited only the prisms around them: the
     // reference the tests check against.
     bool local_cover_ = true;
+    // Off, the prisms an LPI point is checked against are all tested exactly, as before those
+    // whose box misses the point's were skipped: the reference the tests check against.
+    bool lpi_box_ = true;
+    // From this many prisms to check an LPI point against, it is boxed first (see lpi_box).
+    std::size_t lpi_box_prisms_ = 16;
     friend struct EnvelopeTestAccess;
 
     // Per-thread facet records, filled lazily during one query (see FastEnvelope.cpp).
