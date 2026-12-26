@@ -28,14 +28,15 @@ message(STATUS "Third-party: creating target 'indirectPredicates'")
 # ones make the include order load-bearing and mean one of the two projects is built and
 # tested against predicates it does not get in production.
 #
-# Currently the pins of VolumeRemesher since its PR #35, both upstream's main. NFG aeec975
+# Currently the pins of VolumeRemesher since its PR #46, both upstream's main. NFG 5ea6b9f
 # includes MarcoAttene/NFG#4, which counts _M_X64 as SSE2: before it, MSVC files built
 # without /arch:AVX2 (this library's, in a downstream that strips the flag) compiled the
 # scalar interval_number layout while VolumeRemesher's compiled the SIMD one, and the two
 # store the same bounds in opposite order. It also carries #5 (bignatural::trimMemoryPool(),
 # which lets a caller return what the thread-local bignatural pool grew into during an exact
-# computation), #6 (ip_error exits with a failure status) and #7 (ip_error throws instead
-# when NFG_IP_ERROR_THROWS is defined). The one fix the wildmeshing fork of
+# computation), #6 (ip_error exits with a failure status), #7 (ip_error throws instead
+# when NFG_IP_ERROR_THROWS is defined) and #8 (bigrational::get_d() of values outside the
+# normal double range, which nothing here calls). The one fix the wildmeshing fork of
 # Indirect_Predicates carried (LNC/BPT/TBC reporting an undecided denominator sign as usable)
 # is MarcoAttene/Indirect_Predicates#15, merged. Both libraries define everything inside
 # namespaces -- NFG and IPs -- which is what the using-directives in
