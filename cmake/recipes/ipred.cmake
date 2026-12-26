@@ -44,7 +44,7 @@ message(STATUS "Third-party: creating target 'indirectPredicates'")
 include(FetchContent)
 FetchContent_Declare(nfg
     GIT_REPOSITORY https://github.com/MarcoAttene/NFG.git
-    GIT_TAG aeec97547a67dc6904ab84b39b15d20c6d62f65a
+    GIT_TAG 5ea6b9f525769c0a2a39009ff6f399129ec14a38
     SOURCE_SUBDIR do-not-configure
 )
 FetchContent_Declare(indirect_predicates
