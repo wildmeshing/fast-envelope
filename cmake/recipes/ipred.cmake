@@ -28,14 +28,16 @@ message(STATUS "Third-party: creating target 'indirectPredicates'")
 # ones make the include order load-bearing and mean one of the two projects is built and
 # tested against predicates it does not get in production.
 #
-# Currently the pins of VolumeRemesher since its PR #35, both upstream's main. NFG aeec975
+# Currently the pins of VolumeRemesher since its PR #46, both upstream's main. NFG 554012a
 # includes MarcoAttene/NFG#4, which counts _M_X64 as SSE2: before it, MSVC files built
 # without /arch:AVX2 (this library's, in a downstream that strips the flag) compiled the
 # scalar interval_number layout while VolumeRemesher's compiled the SIMD one, and the two
 # store the same bounds in opposite order. It also carries #5 (bignatural::trimMemoryPool(),
 # which lets a caller return what the thread-local bignatural pool grew into during an exact
-# computation), #6 (ip_error exits with a failure status) and #7 (ip_error throws instead
-# when NFG_IP_ERROR_THROWS is defined). The one fix the wildmeshing fork of
+# computation), #6 (ip_error exits with a failure status), #7 (ip_error throws instead
+# when NFG_IP_ERROR_THROWS is defined), #8 (bigrational::get_d() of values outside the
+# normal double range, which nothing here calls) and #9 (subnormal doubles are converted
+# to bigfloat exactly). The one fix the wildmeshing fork of
 # Indirect_Predicates carried (LNC/BPT/TBC reporting an undecided denominator sign as usable)
 # is MarcoAttene/Indirect_Predicates#15, merged. Both libraries define everything inside
 # namespaces -- NFG and IPs -- which is what the using-directives in
@@ -43,7 +45,7 @@ message(STATUS "Third-party: creating target 'indirectPredicates'")
 include(FetchContent)
 FetchContent_Declare(nfg
     GIT_REPOSITORY https://github.com/MarcoAttene/NFG.git
-    GIT_TAG aeec97547a67dc6904ab84b39b15d20c6d62f65a
+    GIT_TAG 554012a553a59f4c174ed55afaa1e31824f52359
     SOURCE_SUBDIR do-not-configure
 )
 FetchContent_Declare(indirect_predicates
